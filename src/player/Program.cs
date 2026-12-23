@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -18,7 +19,9 @@ internal static class Program
         if (!first) return;
         AudioPriority.RaiseProcess();
         ApplicationConfiguration.Initialize();
-        Application.Run(new PlayerForm());
+        using var form = new PlayerForm();
+        form.FormClosed += (_, _) => Application.ExitThread();
+        Application.Run(form);
     }
 }
 
@@ -32,6 +35,7 @@ internal sealed class PlayerForm : Form
     private const int OldNameLength = 31;
 
     private readonly BgmRing ring = new();
+    private readonly PlayerControl control = new();
     private readonly EventWaitHandle stop = new(false, EventResetMode.ManualReset, PlayerSignals.StopName);
     private readonly RingReader reader;
     private readonly ComboBox devices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
@@ -45,6 +49,11 @@ internal sealed class PlayerForm : Form
     private float gain = 1f;
     private float peak;
     private bool loading = true;
+    private bool showWindow = true;
+    private long applied;
+    private int refreshes;
+    private int hostId;
+    private Process? host;
 
     public PlayerForm()
     {
@@ -74,8 +83,20 @@ internal sealed class PlayerForm : Form
         this.devices.SelectedIndexChanged += (_, _) => { if (!this.loading) { this.OpenDevice(); this.Save(); } };
         this.volume.ValueChanged += (_, _) => { this.ApplyVolume(); this.Save(); };
         this.devices.MouseWheel += (_, e) => { if (!this.devices.DroppedDown) ((HandledMouseEventArgs)e).Handled = true; };
+        this.ApplyRequest();
         this.timer.Tick += (_, _) => this.UpdateStatus();
         this.timer.Start();
+    }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (value && !this.showWindow)
+        {
+            if (!this.IsHandleCreated) this.CreateHandle();
+            value = false;
+        }
+
+        base.SetVisibleCore(value);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -83,6 +104,8 @@ internal sealed class PlayerForm : Form
         this.timer.Stop();
         this.output?.Dispose();
         this.ring.Dispose();
+        this.control.Dispose();
+        this.host?.Dispose();
         this.stop.Dispose();
         base.OnFormClosed(e);
     }
@@ -154,6 +177,61 @@ internal sealed class PlayerForm : Form
         Volatile.Write(ref this.peak, Math.Max(max, Volatile.Read(ref this.peak) * 0.95f));
     }
 
+    private void ApplyRequest()
+    {
+        if (this.control.ReadRequest() is not { } request) return;
+        if (request.HostProcess == this.hostId && request.Sequence == this.applied) return;
+        if (request.HostProcess != this.hostId) this.WatchHost(request.HostProcess);
+        this.applied = request.Sequence;
+
+        if (request.Refresh != this.refreshes)
+        {
+            this.refreshes = request.Refresh;
+            this.LoadDevices((this.devices.SelectedItem as AudioDevice)?.Name);
+        }
+
+        if (request.Volume is { } level) this.volume.Value = Math.Clamp(level, 0, 100);
+        if (request.Device is { } name)
+        {
+            var index = FindDevice(this.devices.Items.Cast<AudioDevice>().ToList(), name);
+            if (index >= 0) this.devices.SelectedIndex = index;
+        }
+
+        if (request.ShowWindow == this.showWindow) return;
+        this.showWindow = request.ShowWindow;
+        if (this.IsHandleCreated) this.Visible = this.showWindow;
+    }
+
+    private void WatchHost(int id)
+    {
+        this.hostId = id;
+        this.host?.Dispose();
+        this.host = null;
+        try
+        {
+            this.host = Process.GetProcessById(id);
+            _ = this.host.HasExited;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            this.host = null;
+        }
+    }
+
+    private void PublishStatus()
+    {
+        this.control.Write(new PlayerStatus(
+            this.applied,
+            this.devices.Items.Cast<AudioDevice>().Select(d => d.Name).ToArray(),
+            (this.devices.SelectedItem as AudioDevice)?.Name ?? "",
+            this.volume.Value,
+            this.output is null ? 0f : Volatile.Read(ref this.peak),
+            this.reader.Receiving,
+            this.reader.Underruns,
+            this.output?.Stalls ?? 0,
+            this.error));
+    }
+
     private void ApplyVolume()
     {
         Volatile.Write(ref this.gain, this.volume.Value / 100f);
@@ -162,12 +240,13 @@ internal sealed class PlayerForm : Form
 
     private void UpdateStatus()
     {
-        if (this.stop.WaitOne(0))
+        if (this.stop.WaitOne(0) || this.host is { HasExited: true })
         {
             this.Close();
             return;
         }
 
+        this.ApplyRequest();
         this.ring.PlayerHeartbeat();
         if (this.output is { Failed: true })
         {
@@ -181,5 +260,6 @@ internal sealed class PlayerForm : Form
             : this.output is null ? "Pick a device to start."
             : !this.reader.Receiving ? "Waiting for the game."
             : $"Receiving from the game. Dropouts: {this.reader.Underruns} from the game, {this.output.Stalls} from this app";
+        this.PublishStatus();
     }
 }

@@ -11,4 +11,5 @@ public sealed class Configuration : IPluginConfiguration
     public bool Jingles { get; set; } = true;
     public bool Orchestrion { get; set; } = true;
     public bool AutoStartPlayer { get; set; } = true;
+    public bool ShowPlayerWindow { get; set; }
 }

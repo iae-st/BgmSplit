@@ -20,5 +20,6 @@
   <ItemGroup>
     <Compile Include="..\shared\BgmRing.cs" LinkBase="shared" />
     <Compile Include="..\shared\PlayerSignals.cs" LinkBase="shared" />
+    <Compile Include="..\shared\PlayerControl.cs" LinkBase="shared" />
   </ItemGroup>
 </Project>
