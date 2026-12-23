@@ -1,0 +1,17 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>1.1.0</Version>
+    <AssemblyName>BgmSplit</AssemblyName>
+    <RootNamespace>BgmSplit</RootNamespace>
+    <RepositoryUrl>https://github.com/iae-st/BgmSplit</RepositoryUrl>
+    <PlayerProject>$(MSBuildProjectDirectory)\..\player\BgmSplitPlayer.csproj</PlayerProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\shared\*.cs" LinkBase="shared" />
+  </ItemGroup>
+
+  <Target Name="PublishPlayer" AfterTargets="CopyFilesToOutputDirectory">
+    <Exec Command="dotnet publish &quot;$(PlayerProject)&quot; -c $(Configuration) -p:Version=$(Version) -o &quot;$(MSBuildProjectDirectory)\$(OutputPath)player&quot; --nologo -v q" />
+  </Target>
+</Project>

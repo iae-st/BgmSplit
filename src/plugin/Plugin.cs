@@ -43,7 +43,7 @@ public sealed class Plugin : IDalamudPlugin
         Interface.UiBuilder.Draw += this.Draw;
         Interface.UiBuilder.OpenMainUi += this.Open;
         Interface.UiBuilder.OpenConfigUi += this.Open;
-        if (this.config.AutoStartPlayer && !this.ring.PlayerAlive) this.StartPlayer();
+        if (this.config.AutoStartPlayer && !PlayerSignals.IsRunning) this.StartPlayer();
     }
 
     [PluginService] internal static IDalamudPluginInterface Interface { get; private set; } = null!;
@@ -59,6 +59,7 @@ public sealed class Plugin : IDalamudPlugin
         Commands.RemoveHandler(Command);
         this.tap.Dispose();
         this.ring.Dispose();
+        PlayerSignals.RequestStop(TimeSpan.FromSeconds(2));
     }
 
     private void Open() => this.open = true;

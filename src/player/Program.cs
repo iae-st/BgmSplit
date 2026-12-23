@@ -13,7 +13,7 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
-        using var single = new Mutex(true, @"Local\XivBgmSplit.Player", out var first);
+        using var single = new Mutex(true, PlayerSignals.InstanceName, out var first);
         if (!first) return;
         ApplicationConfiguration.Initialize();
         Application.Run(new PlayerForm());
@@ -24,9 +24,11 @@ internal sealed record Settings(string Device, int Volume);
 
 internal sealed class PlayerForm : Form
 {
-    private static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
+    private static readonly string SettingsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "XIVLauncher", "pluginConfigs", "BgmSplit", "player.json");
 
     private readonly BgmRing ring = new();
+    private readonly EventWaitHandle stop = new(false, EventResetMode.ManualReset, PlayerSignals.StopName);
     private readonly RingReader reader;
     private readonly ComboBox devices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
     private readonly TrackBar volume = new() { Maximum = 100, TickFrequency = 10, Width = 340 };
@@ -77,6 +79,7 @@ internal sealed class PlayerForm : Form
         this.timer.Stop();
         this.output?.Dispose();
         this.ring.Dispose();
+        this.stop.Dispose();
         base.OnFormClosed(e);
     }
 
@@ -96,6 +99,7 @@ internal sealed class PlayerForm : Form
     {
         try
         {
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new Settings(this.devices.SelectedItem as string ?? "", this.volume.Value)));
         }
         catch (Exception e)
@@ -146,6 +150,12 @@ internal sealed class PlayerForm : Form
 
     private void UpdateStatus()
     {
+        if (this.stop.WaitOne(0))
+        {
+            this.Close();
+            return;
+        }
+
         this.ring.PlayerHeartbeat();
         if (this.output is { Failed: true })
         {

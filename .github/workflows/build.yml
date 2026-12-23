@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pick the version
+        id: version
+        shell: pwsh
+        run: |
+          $extra = ''
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tags must look like v1.2.3, got $env:GITHUB_REF_NAME" }
+            $extra = "-p:Version=$($Matches[1])"
+          }
+          "extra=$extra" >> $env:GITHUB_OUTPUT
+
+      - name: Download Dalamud
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive dalamud.zip "$env:APPDATA\XIVLauncher\addon\Hooks\dev"
+
+      - name: Build
+        run: dotnet build src/plugin/BgmSplit.csproj -c Release ${{ steps.version.outputs.extra }}
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME src/plugin/bin/Release/BgmSplit/latest.zip src/plugin/bin/Release/BgmSplit/BgmSplit.json --title $env:GITHUB_REF_NAME --generate-notes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -1,11 +1,10 @@
 {
-  "Author": "Personal build",
+  "Author": "iae-st",
   "Name": "BGM Split",
   "InternalName": "BgmSplit",
-  "AssemblyVersion": "1.0.0.0",
-  "Punchline": "Sends the game's BGM to a separate app.",
-  "Description": "Takes the BGM out of the game's own sound and plays it through a separate app, so OBS can record it on its own track.",
+  "Punchline": "Put the game's BGM on its own audio source for OBS.",
+  "Description": "Takes the BGM out of the game's own sound and plays it through a separate player app, so OBS can keep it in your VOD and out of your live stream.\n\nType /bgmsplit to open the settings. See the project page for the OBS setup.",
   "ApplicableVersion": "any",
-  "DalamudApiLevel": 15,
-  "LoadPriority": 0
+  "RepoUrl": "https://github.com/iae-st/BgmSplit",
+  "Tags": [ "bgm", "music", "obs", "streaming", "vod" ]
 }
