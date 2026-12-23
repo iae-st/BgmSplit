@@ -26,12 +26,16 @@ public sealed unsafe class BgmTap : IDisposable
     private readonly IPluginLog log;
     private readonly Hook<VoiceRenderDelegate> voiceHook;
     private readonly Hook<MixerRenderDelegate> mixerHook;
+    private readonly VoiceRenderDelegate voiceOriginal;
+    private readonly MixerRenderDelegate mixerOriginal;
+    private readonly CallGate calls = new();
     private readonly object gate = new();
     private readonly float[] mix = new float[MaxFrames * 2];
     private readonly Dictionary<nint, byte> lastBus = new(256);
     private readonly nint self = GetCurrentProcess();
     private int voicesThisBlock;
     private int errorLogged;
+    private bool closed;
 
     private volatile uint busMask;
     private volatile bool keepInGame;
@@ -44,6 +48,8 @@ public sealed unsafe class BgmTap : IDisposable
             (nint)CoreSourceVoice.Addresses.Render.Value, this.VoiceRender);
         this.mixerHook = interop.HookFromAddress<MixerRenderDelegate>(
             (nint)CoreSystem.Addresses.Render.Value, this.MixerRender);
+        this.voiceOriginal = this.voiceHook.Original;
+        this.mixerOriginal = this.mixerHook.Original;
         this.voiceHook.Enable();
         this.mixerHook.Enable();
     }
@@ -69,6 +75,11 @@ public sealed unsafe class BgmTap : IDisposable
     public void Dispose()
     {
         this.busMask = 0;
+        this.voiceHook.Disable();
+        this.mixerHook.Disable();
+        if (!this.calls.WaitUntilIdle(TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(2)))
+            this.log.Warning("The game's audio was still busy while unloading");
+        lock (this.gate) this.closed = true;
         this.voiceHook.Dispose();
         this.mixerHook.Dispose();
     }
@@ -91,13 +102,39 @@ public sealed unsafe class BgmTap : IDisposable
 
     private void MixerRender(void* context)
     {
+        this.calls.Enter();
+        try
+        {
+            this.RenderMix(context);
+        }
+        finally
+        {
+            this.calls.Exit();
+        }
+    }
+
+    private void VoiceRender(CoreSourceVoice* voice, float* scratch)
+    {
+        this.calls.Enter();
+        try
+        {
+            this.RenderVoice(voice, scratch);
+        }
+        finally
+        {
+            this.calls.Exit();
+        }
+    }
+
+    private void RenderMix(void* context)
+    {
         lock (this.gate)
         {
             Array.Clear(this.mix);
             this.voicesThisBlock = 0;
         }
 
-        this.mixerHook.Original(context);
+        this.mixerOriginal(context);
 
         try
         {
@@ -114,6 +151,7 @@ public sealed unsafe class BgmTap : IDisposable
         var frames = Math.Clamp(*CoreSystem.FrameCount(), 0, MaxFrames);
         lock (this.gate)
         {
+            if (this.closed) return;
             var block = this.mix.AsSpan(0, frames * 2);
             var peak = 0f;
             foreach (ref var sample in block)
@@ -130,7 +168,7 @@ public sealed unsafe class BgmTap : IDisposable
         }
     }
 
-    private void VoiceRender(CoreSourceVoice* voice, float* scratch)
+    private void RenderVoice(CoreSourceVoice* voice, float* scratch)
     {
         var take = false;
         try
@@ -145,7 +183,7 @@ public sealed unsafe class BgmTap : IDisposable
 
         if (!take)
         {
-            this.voiceHook.Original(voice, scratch);
+            this.voiceOriginal(voice, scratch);
             return;
         }
 
@@ -168,7 +206,7 @@ public sealed unsafe class BgmTap : IDisposable
         var readable = channels is >= 1 and <= 16;
         if (readable) ClearBlock(scratch, channels, frames);
 
-        this.voiceHook.Original(voice, scratch);
+        this.voiceOriginal(voice, scratch);
 
         if (silence)
         {

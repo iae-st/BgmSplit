@@ -4,8 +4,8 @@ namespace BgmSplit;
 
 public sealed class RingReader(BgmRing ring, int outputRate)
 {
-    private const double TargetSeconds = 0.08;
-    private const double MaxSeconds = 0.3;
+    private const double TargetSeconds = 0.15;
+    private const double MaxSeconds = 0.45;
 
     private double position;
     private double smoothedFill;
@@ -16,7 +16,7 @@ public sealed class RingReader(BgmRing ring, int outputRate)
     public int Underruns { get; private set; }
     public bool Receiving { get; private set; }
 
-    public void Fill(Span<float> stereo, float volume)
+    public void Fill(Span<float> stereo, float volume, int buffersBehind = 0)
     {
         stereo.Clear();
         var write = ring.WritePosition;
@@ -28,18 +28,19 @@ public sealed class RingReader(BgmRing ring, int outputRate)
         if (rate is < 8000 or > 192000) return;
         var target = TargetSeconds * rate;
         var frames = stereo.Length / 2;
+        var behind = buffersBehind * frames * rate / outputRate;
         var fill = write - this.position;
 
-        if (!this.playing || fill < 0 || fill > MaxSeconds * rate)
+        if (!this.playing || fill < 0 || fill - behind > MaxSeconds * rate)
         {
-            if (!this.Receiving || write < target || this.idleBlocks > 0) { this.playing = false; return; }
-            this.position = write - target;
+            if (!this.Receiving || write < target + behind || this.idleBlocks > 0) { this.playing = false; return; }
+            this.position = write - target - behind;
             this.smoothedFill = target;
             this.playing = true;
-            fill = target;
+            fill = target + behind;
         }
 
-        this.smoothedFill += (fill - this.smoothedFill) * 0.02;
+        this.smoothedFill += (fill - behind - this.smoothedFill) * 0.02;
         var correction = Math.Clamp((this.smoothedFill - target) / target * 0.01, -0.005, 0.005);
         var step = rate / outputRate * (1 + correction);
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -15,6 +16,7 @@ internal static class Program
     {
         using var single = new Mutex(true, PlayerSignals.InstanceName, out var first);
         if (!first) return;
+        AudioPriority.RaiseProcess();
         ApplicationConfiguration.Initialize();
         Application.Run(new PlayerForm());
     }
@@ -27,6 +29,8 @@ internal sealed class PlayerForm : Form
     private static readonly string SettingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "XIVLauncher", "pluginConfigs", "BgmSplit", "player.json");
 
+    private const int OldNameLength = 31;
+
     private readonly BgmRing ring = new();
     private readonly EventWaitHandle stop = new(false, EventResetMode.ManualReset, PlayerSignals.StopName);
     private readonly RingReader reader;
@@ -36,7 +40,7 @@ internal sealed class PlayerForm : Form
     private readonly ProgressBar meter = new() { Width = 340, Height = 14 };
     private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(340, 0) };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 100 };
-    private WaveOut? output;
+    private AudioOutput? output;
     private string error = "";
     private float gain = 1f;
     private float peak;
@@ -44,7 +48,7 @@ internal sealed class PlayerForm : Form
 
     public PlayerForm()
     {
-        this.reader = new RingReader(this.ring, WaveOut.SampleRate);
+        this.reader = new RingReader(this.ring, AudioOutput.SampleRate);
         this.Text = "BGM Split Player";
         this.FormBorderStyle = FormBorderStyle.FixedSingle;
         this.MaximizeBox = false;
@@ -52,7 +56,7 @@ internal sealed class PlayerForm : Form
         this.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
         var refresh = new Button { Text = "Refresh list", AutoSize = true };
-        refresh.Click += (_, _) => this.LoadDevices(this.devices.SelectedItem as string);
+        refresh.Click += (_, _) => this.LoadDevices((this.devices.SelectedItem as AudioDevice)?.Name);
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Padding = new Padding(12), WrapContents = false };
         panel.Controls.AddRange([
             new Label { Text = "Play the BGM on", AutoSize = true }, this.devices, refresh,
@@ -100,7 +104,7 @@ internal sealed class PlayerForm : Form
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new Settings(this.devices.SelectedItem as string ?? "", this.volume.Value)));
+            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new Settings((this.devices.SelectedItem as AudioDevice)?.Name ?? "", this.volume.Value)));
         }
         catch (Exception e)
         {
@@ -112,10 +116,18 @@ internal sealed class PlayerForm : Form
     {
         this.loading = true;
         this.devices.Items.Clear();
-        this.devices.Items.AddRange(WaveOut.GetDevices().ToArray<object>());
-        this.devices.SelectedIndex = string.IsNullOrEmpty(selected) ? -1 : this.devices.Items.IndexOf(selected);
+        var found = AudioOutput.GetDevices();
+        this.devices.Items.AddRange(found.ToArray<object>());
+        this.devices.SelectedIndex = FindDevice(found, selected);
         this.loading = false;
         if (this.output is null || this.output.Failed || this.devices.SelectedIndex < 0) this.OpenDevice();
+    }
+
+    private static int FindDevice(List<AudioDevice> found, string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return -1;
+        var exact = found.FindIndex(d => d.Name == name);
+        return exact >= 0 || name.Length < OldNameLength ? exact : found.FindIndex(d => d.Name.StartsWith(name, StringComparison.Ordinal));
     }
 
     private void OpenDevice()
@@ -123,10 +135,10 @@ internal sealed class PlayerForm : Form
         this.output?.Dispose();
         this.output = null;
         this.error = "";
-        if (this.devices.SelectedIndex < 0) return;
+        if (this.devices.SelectedItem is not AudioDevice device) return;
         try
         {
-            this.output = new WaveOut(this.devices.SelectedIndex, this.Fill);
+            this.output = new AudioOutput(device.Id, this.Fill);
         }
         catch (Exception e)
         {
@@ -134,9 +146,9 @@ internal sealed class PlayerForm : Form
         }
     }
 
-    private void Fill(Span<float> stereo)
+    private void Fill(Span<float> stereo, int buffersBehind)
     {
-        this.reader.Fill(stereo, Volatile.Read(ref this.gain));
+        this.reader.Fill(stereo, Volatile.Read(ref this.gain), buffersBehind);
         var max = 0f;
         foreach (var sample in stereo) max = Math.Max(max, Math.Abs(sample));
         Volatile.Write(ref this.peak, Math.Max(max, Volatile.Read(ref this.peak) * 0.95f));
@@ -168,6 +180,6 @@ internal sealed class PlayerForm : Form
         this.status.Text = this.error.Length > 0 ? this.error
             : this.output is null ? "Pick a device to start."
             : !this.reader.Receiving ? "Waiting for the game."
-            : $"Receiving from the game. Dropouts: {this.reader.Underruns}";
+            : $"Receiving from the game. Dropouts: {this.reader.Underruns} from the game, {this.output.Stalls} from this app";
     }
 }
