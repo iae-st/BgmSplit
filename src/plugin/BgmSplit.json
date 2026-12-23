@@ -6,5 +6,6 @@
   "Description": "Takes the BGM out of the game's own sound and plays it through a separate player app, so OBS can keep it in your VOD and out of your live stream.\n\nType /bgmsplit to open the settings. See the project page for the OBS setup.",
   "ApplicableVersion": "any",
   "RepoUrl": "https://github.com/iae-st/BgmSplit",
+  "IconUrl": "https://raw.githubusercontent.com/iae-st/BgmSplit/master/images/icon.png",
   "Tags": [ "bgm", "music", "obs", "streaming", "vod" ]
 }
